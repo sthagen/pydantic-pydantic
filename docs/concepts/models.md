@@ -130,12 +130,14 @@ assert user.id == 321
 
     For example, the following will not behave as expected and would yield a validation error:
 
-    ```python {test="skip"}
+    ```python {test="skip" lint="skip" upgrade="skip"}
+    from typing import Optional
+
     from pydantic import BaseModel
 
 
     class Boo(BaseModel):
-        int: int | None = None
+        int: Optional[int] = None
 
 
     m = Boo(int=123)  # Will fail to validate.
@@ -174,10 +176,6 @@ Model instances possess the following attributes:
 
 !!! note
     See the API documentation of [`BaseModel`][pydantic.main.BaseModel] for the class definition including a full list of methods and attributes.
-
-!!! tip
-    See [Changes to `pydantic.BaseModel`](../migration.md#changes-to-pydanticbasemodel) in the
-    [Migration Guide](../migration.md) for details on changes from Pydantic V1.
 
 ## Data conversion
 
@@ -273,12 +271,34 @@ The configuration can take three values:
 * `'allow'`: Providing extra data is allowed and stored in the `__pydantic_extra__` dictionary attribute.
   The `__pydantic_extra__` can explicitly be annotated to provide validation for extra fields.
 
-The validation methods (e.g. [`model_validate()`][pydantic.main.BaseModel.model_validate]) have an optional `extra` argument
+The [validation methods](#validating-data) (e.g. [`model_validate()`][pydantic.main.BaseModel.model_validate]) have an optional `extra` argument
 that will override the `extra` configuration value of the model for that validation call.
 
-For more details, refer to the [`extra`][pydantic.ConfigDict.extra] API documentation.
+Any key that isn't used to populate a field is considered extra data. This includes keys matching an [alias](./alias.md#aliaspath-and-aliaschoices)
+of a field that ended up not being used, because an alias with a higher priority was provided:
+
+```python
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+
+class User(BaseModel):
+    model_config = ConfigDict(extra='allow')
+
+    name: str = Field(validation_alias=AliasChoices('first_name', 'fname'))
+
+
+user = User.model_validate({'fname': 'J', 'first_name': 'John'})
+print(user.name)
+#> John
+print(user.__pydantic_extra__)
+#> {'fname': 'J'}
+```
+
+Extra data is validated after all the fields (see [field ordering](#field-ordering)).
 
 Pydantic dataclasses also support extra data (see the [dataclass configuration](./dataclasses.md#dataclass-config) section).
+
+For more details, refer to the [`extra`][pydantic.ConfigDict.extra] API documentation.
 
 ## Nested models
 
@@ -326,7 +346,7 @@ attributes.
 Rather than raising a [`RecursionError`][] while attempting to validate data with cyclic references, Pydantic is able
 to detect the cyclic reference and raise an appropriate [`ValidationError`][pydantic_core.ValidationError]:
 
-=== "Python 3.10 and above"
+=== "Python 3.11"
 
     ```python
     from pydantic import BaseModel, ValidationError
@@ -442,8 +462,7 @@ print(Foo.model_json_schema())
 Pydantic tries to determine when this is necessary automatically and error if it wasn't done, but you may want to
 call [`model_rebuild()`][pydantic.main.BaseModel.model_rebuild] proactively when dealing with recursive models or generics.
 
-In V2, [`model_rebuild()`][pydantic.main.BaseModel.model_rebuild] replaced `update_forward_refs()` from V1. There are some slight differences with the new behavior.
-The biggest change is that when calling [`model_rebuild()`][pydantic.main.BaseModel.model_rebuild] on the outermost model, it builds a core schema used for validation of the
+When calling [`model_rebuild()`][pydantic.main.BaseModel.model_rebuild] on the outermost model, it builds a core schema used for validation of the
 whole model (nested models and all), so all types at all levels need to be ready before [`model_rebuild()`][pydantic.main.BaseModel.model_rebuild] is called.
 
 ## Validating data
@@ -780,7 +799,7 @@ Here is an example using a generic Pydantic model to create an easily-reused HTT
 
 <!-- TODO: tabs should be auto-generated if using Ruff (https://github.com/pydantic/pydantic/issues/10083) -->
 
-=== "Python 3.10 and above"
+=== "Python 3.11"
 
     ```python {upgrade="skip"}
     from typing import Generic, TypeVar
@@ -1464,9 +1483,11 @@ except ValidationError as e:
    creation of a class using the [`types` module utilities](https://docs.python.org/3/library/types.html#dynamic-type-creation).
 
 /// version-added | v2.14
-The `__namespace__` argument. Unlike `__validators__`, it isn't restricted to validators and can be used
-to provide any attribute to the class namespace (such as computed fields, properties or methods).
-It is now recommended to use `__namespace__` instead of `__validators__`, which will be deprecated in v3.
+The `__namespace__` argument.
+///
+
+/// version-removed | v3
+The `__validators__` argument, use `__namespace__` instead.
 ///
 
 !!! note
@@ -1543,10 +1564,6 @@ print(my_pets.describe())
 Models can be configured to be immutable via `model_config['frozen'] = True`. When this is set, attempting to change the
 values of instance attributes will raise errors. See the [API reference][pydantic.config.ConfigDict.frozen] for more details.
 
-!!! note
-    This behavior was achieved in Pydantic V1 via the config setting `allow_mutation = False`.
-    This config flag is deprecated in Pydantic V2, and has been replaced with `frozen`.
-
 !!! warning
     In Python, immutability is not enforced. Developers have the ability to modify objects
     that are conventionally considered "immutable" if they choose to do so.
@@ -1613,6 +1630,7 @@ Field order affects models in the following ways:
 * field order is preserved in the model [JSON Schema](json_schema.md)
 * field order is preserved in [validation errors](#error-handling)
 * field order is preserved when [serializing data](serialization.md#serializing-data)
+* fields are validated in order, and before [extra data](#extra-data)
 
 ```python
 from pydantic import BaseModel, ValidationError

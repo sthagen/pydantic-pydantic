@@ -16,7 +16,7 @@ use speedate::MicrosecondsPrecisionOverflowBehavior;
 use crate::ArgsKwargs;
 use crate::common::counter::get_counter_type;
 use crate::common::deque::{deque_maxlen, get_deque_type};
-use crate::common::frozendict::get_frozendict_type;
+use crate::common::frozendict::as_frozendict;
 use crate::common::ordered_dict::get_ordered_dict_type;
 use crate::errors::{ErrorType, ErrorTypeDefaults, InputValue, LocItem, ValError, ValResult};
 use crate::lookup_key::LookupPath;
@@ -98,6 +98,10 @@ impl<'py> Input<'py> for Bound<'py, PyAny> {
 
     fn as_python(&self) -> Option<&Bound<'py, PyAny>> {
         Some(self)
+    }
+
+    fn identity(&self) -> Option<usize> {
+        Some(self.as_ptr() as usize)
     }
 
     fn as_kwargs(&self, _py: Python<'py>) -> Option<Bound<'py, PyDict>> {
@@ -380,9 +384,17 @@ impl<'py> Input<'py> for Bound<'py, PyAny> {
                 return create_decimal(self.str()?.as_any(), self).map(ValidationMatch::lax);
             }
 
-            // Handle three-tuple constructor: (sign, digits_tuple, exponent)
-            if let Ok(tuple) = self.cast_exact::<PyTuple>()
-                && tuple.len() == 3
+            // Handle the (sign, digits, exponent) constructor form. Like the `Decimal` constructor, accept
+            // tuples (including subclasses, such as the `DecimalTuple` returned by `Decimal.as_tuple()`)
+            // and lists:
+            let len = if let Ok(tuple) = self.cast::<PyTuple>() {
+                Some(tuple.len())
+            } else if let Ok(list) = self.cast::<PyList>() {
+                Some(list.len())
+            } else {
+                None
+            };
+            if len == Some(3)
                 && let Ok(decimal) = create_decimal(self, self)
             {
                 return Ok(ValidationMatch::lax(decimal));
@@ -435,24 +447,16 @@ impl<'py> Input<'py> for Bound<'py, PyAny> {
     }
 
     fn strict_frozendict<'a>(&'a self) -> ValMatch<GenericPyMapping<'a, 'py>> {
-        if let Ok(frozendict_type) = get_frozendict_type(self.py())
-            && self.is_instance(frozendict_type)?
-        {
-            Ok(ValidationMatch::exact(GenericPyMapping::Mapping(
-                self.cast::<PyMapping>()?,
-            )))
+        if let Some(frozendict) = as_frozendict(self) {
+            Ok(ValidationMatch::exact(GenericPyMapping::Mapping(frozendict)))
         } else {
             Err(ValError::new(ErrorTypeDefaults::FrozenDictType, self))
         }
     }
 
     fn lax_frozendict<'a>(&'a self) -> ValMatch<GenericPyMapping<'a, 'py>> {
-        if let Ok(frozendict_type) = get_frozendict_type(self.py())
-            && self.is_instance(frozendict_type)?
-        {
-            Ok(ValidationMatch::exact(GenericPyMapping::Mapping(
-                self.cast::<PyMapping>()?,
-            )))
+        if let Some(frozendict) = as_frozendict(self) {
+            Ok(ValidationMatch::exact(GenericPyMapping::Mapping(frozendict)))
         } else if let Ok(dict) = self.cast_exact::<PyDict>() {
             Ok(ValidationMatch::lax(GenericPyMapping::Dict(dict)))
         } else if let Ok(mapping) = self.cast::<PyMapping>() {
